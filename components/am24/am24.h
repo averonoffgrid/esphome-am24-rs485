@@ -1,5 +1,8 @@
 #pragma once
-#include "esphome.h"
+#include "esphome/core/component.h"
+#include "esphome/core/hal.h"
+#include "esphome/components/uart/uart.h"
+#include <cstdint>
 #include <cmath>
 class AM24 : public esphome::Component {
  public:
