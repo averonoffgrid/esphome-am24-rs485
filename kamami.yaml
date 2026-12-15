@@ -25,7 +25,7 @@ uart:
   rx_pin: ${rx_pin}
   baud_rate: 2400
   rx_buffer_size: 256
-  flow_control_pin: GPIO10
+  # GPIO10 direction is controlled by AM24 component.
   debug:
     direction: BOTH
     dummy_receiver: false
@@ -81,6 +81,7 @@ interval:
           auto &m = *id(motor);
           id(tx_count).publish_state(m.tx);
           id(rx_count).publish_state(m.rx);
+          id(raw_rx_count).publish_state(m.raw_rx_bytes);
           id(errors).publish_state(m.errors);
           id(timeouts).publish_state(m.timeouts);
           id(age).publish_state(m.seen ? (millis()-m.last)/1000.0f : NAN);
@@ -183,6 +184,10 @@ sensor:
   - platform: template
     id: rx_count
     name: RS485 RX Frames
+    update_interval: never
+  - platform: template
+    id: raw_rx_count
+    name: RS485 Raw RX Bytes
     update_interval: never
   - platform: template
     id: errors
