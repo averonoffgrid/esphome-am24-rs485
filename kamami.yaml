@@ -9,7 +9,7 @@ esphome:
   on_boot:
     priority: -100
     then:
-      - logger.log: "AM24 diagnostic B: manual DE/RE via GPIO output"
+      - logger.log: "AM24 diagnostic C: manual DE/RE, inverted UART RX"
 esp32:
   board: esp32-c3-devkitm-1
   framework:
@@ -28,6 +28,7 @@ uart:
   tx_pin: ${tx_pin}
   rx_pin:
     number: ${rx_pin}
+    inverted: true
     mode:
       input: true
       pullup: true
