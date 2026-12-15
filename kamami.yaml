@@ -9,7 +9,7 @@ esphome:
   on_boot:
     priority: -100
     then:
-      - logger.log: "AM24 diagnostic A: automatic DE/RE, RX pull-up, raw RX counter"
+      - logger.log: "AM24 diagnostic B: manual DE/RE via GPIO output"
 esp32:
   board: esp32-c3-devkitm-1
   framework:
@@ -33,7 +33,6 @@ uart:
       pullup: true
   baud_rate: 2400
   rx_buffer_size: 256
-  flow_control_pin: GPIO10
   debug:
     direction: BOTH
     dummy_receiver: false
@@ -48,15 +47,20 @@ external_components:
       ref: main
     components: [am24]
     refresh: 0s
+output:
+  - platform: gpio
+    id: rs485_de
+    pin: GPIO10
 am24:
   id: motor
 interval:
   - interval: 20ms
     then:
       - lambda: |-
+          id(motor).de = id(rs485_de);
           id(motor).tick(*id(motor_uart), ${invert_position});
           auto &m = *id(motor);
-          id(link_ok).publish_state(m.online());
+          if (!id(link_ok).has_state() || id(link_ok).state != m.online()) id(link_ok).publish_state(m.online());
           if (m.changed) {
             m.changed = false;
             id(blind).position = m.position / 100.0f;
