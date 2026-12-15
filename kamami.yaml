@@ -1,8 +1,7 @@
-# Single motor, automatic RS485 direction transceiver by default.
-# Verify GPIO assignments against your Kamami board before flashing.
+# KAmod ESP32-C3 DIN: ST485, active-high DE/RE.
 substitutions:
-  tx_pin: GPIO4
-  rx_pin: GPIO5
+  tx_pin: GPIO21
+  rx_pin: GPIO20
   invert_position: "false"
 esphome:
   name: am24-roman-blind
@@ -27,7 +26,7 @@ uart:
   rx_pin: ${rx_pin}
   baud_rate: 2400
   rx_buffer_size: 256
-  # For manual direction, configure flow_control_pin if supported by your board.
+  flow_control_pin: GPIO10
 globals:
   - id: motor
     type: AM24
