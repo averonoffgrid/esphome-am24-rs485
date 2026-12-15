@@ -6,8 +6,6 @@ substitutions:
 esphome:
   name: am24-roman-blind
   friendly_name: AM24 Roman Blind
-  includes:
-    - am24.h
 esp32:
   board: esp32-c3-devkitm-1
   framework:
@@ -27,10 +25,15 @@ uart:
   baud_rate: 2400
   rx_buffer_size: 256
   flow_control_pin: GPIO10
-globals:
-  - id: motor
-    type: AM24
-    restore_value: false
+external_components:
+  - source:
+      type: git
+      url: https://github.com/averonoffgrid/esphome-am24-rs485
+      ref: main
+    components: [am24]
+    refresh: 0s
+am24:
+  id: motor
 interval:
   - interval: 20ms
     then:
