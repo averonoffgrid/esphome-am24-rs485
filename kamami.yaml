@@ -1,4 +1,4 @@
-# Diagnostic E: passive RS485 pulse capture using ESP32-C3 RMT.
+# Diagnostic F: UART TX only, RMT RX, AM24 broadcast inquiry.
 # Previous UART configuration preserved in kamami-d.yaml.
 substitutions:
   tx_pin: GPIO21
@@ -11,7 +11,7 @@ esphome:
     priority: -100
     then:
       - output.turn_off: rs485_de
-      - logger.log: "AM24 diagnostic E: RMT raw pulse capture, UART disabled"
+      - logger.log: "AM24 diagnostic F: UART TX, RMT RX"
 esp32:
   board: esp32-c3-devkitm-1
   framework:
@@ -29,6 +29,25 @@ output:
   - platform: gpio
     id: rs485_de
     pin: GPIO10
+uart:
+  id: motor_tx_uart
+  tx_pin: ${tx_pin}
+  baud_rate: 2400
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          id(rs485_de).turn_on();
+          delayMicroseconds(20);
+          const uint8_t frame[] = {0x9A, 0x00, 0x00, 0x00, 0xCC, 0xCC, 0x00};
+          id(motor_tx_uart).write_array(frame, sizeof(frame));
+          id(motor_tx_uart).flush();
+          id(rs485_de).turn_off();
+          ++id(tx_count);
+          ESP_LOGI("am24_diag", "TX #%u: 9A 00 00 00 CC CC 00; DE LOW", (unsigned) id(tx_count));
 remote_receiver:
   id: rs485_rmt
   pin:
@@ -38,7 +57,7 @@ remote_receiver:
       pullup: true
   dump: raw
   filter: 5us
-  idle: 5ms
+  idle: 15ms
   buffer_size: 4kb
   on_raw:
     then:
@@ -46,6 +65,10 @@ remote_receiver:
           id(capture_count)++;
           id(pulse_count) += x.size();
 globals:
+  - id: tx_count
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
   - id: capture_count
     type: uint32_t
     restore_value: false
@@ -55,6 +78,11 @@ globals:
     restore_value: false
     initial_value: '0'
 sensor:
+  - platform: template
+    name: RS485 TX Frames
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: return id(tx_count);
   - platform: template
     name: RS485 RMT Captures
     accuracy_decimals: 0
