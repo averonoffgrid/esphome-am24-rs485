@@ -1,0 +1,280 @@
+# KAmod ESP32-C3 DIN: ST485, active-high DE/RE.
+substitutions:
+  tx_pin: GPIO21
+  rx_pin: GPIO20
+  invert_position: "false"
+esphome:
+  name: am24-roman-blind
+  friendly_name: AM24 Roman Blind
+  on_boot:
+    priority: -100
+    then:
+      - output.turn_off: rs485_de
+      - logger.log: "AM24 diagnostic D: passive RX by default"
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+logger:
+  baud_rate: 0
+  level: DEBUG
+api:
+ota:
+  - platform: esphome
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+uart:
+  id: motor_uart
+  tx_pin: ${tx_pin}
+  rx_pin:
+    number: ${rx_pin}
+    mode:
+      input: true
+      pullup: true
+  baud_rate: 2400
+  rx_buffer_size: 256
+  debug:
+    direction: BOTH
+    dummy_receiver: false
+    after:
+      timeout: 50ms
+    sequence:
+      - lambda: UARTDebug::log_hex(direction, bytes, ' ');
+external_components:
+  - source:
+      type: git
+      url: https://github.com/averonoffgrid/esphome-am24-rs485
+      ref: main
+    components: [am24]
+    refresh: 0s
+output:
+  - platform: gpio
+    id: rs485_de
+    pin: GPIO10
+am24:
+  id: motor
+switch:
+  - platform: template
+    name: RS485 Polling
+    id: rs485_polling
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    turn_off_action:
+      - output.turn_off: rs485_de
+interval:
+  - interval: 20ms
+    then:
+      - lambda: |-
+          id(motor).de = id(rs485_de);
+          if (!id(rs485_polling).state) {
+            id(rs485_de).turn_off();
+            uint8_t b;
+            while (id(motor_uart).available() && id(motor_uart).read_byte(&b)) {
+              ++id(motor).raw_rx_bytes;
+            }
+            if (!id(link_ok).has_state() || id(link_ok).state) id(link_ok).publish_state(false);
+            return;
+          }
+          id(motor).tick(*id(motor_uart), ${invert_position});
+          auto &m = *id(motor);
+          if (!id(link_ok).has_state() || id(link_ok).state != m.online()) id(link_ok).publish_state(m.online());
+          if (m.changed) {
+            m.changed = false;
+            id(blind).position = m.position / 100.0f;
+            id(blind).current_operation = !m.running ? cover::COVER_OPERATION_IDLE : m.direction > 0 ? cover::COVER_OPERATION_OPENING : m.direction < 0 ? cover::COVER_OPERATION_CLOSING : cover::COVER_OPERATION_IDLE;
+            id(blind).publish_state();
+            id(actual).publish_state(m.position);
+            id(running).publish_state(m.running);
+            id(limits).publish_state(m.flags & 2);
+            id(voltage).publish_state(m.voltage);
+            id(current_raw).publish_state(m.current);
+            id(speed_raw).publish_state(m.speed);
+            id(motor_id).publish_state(m.address);
+            id(channel_mask).publish_state(m.channel);
+            id(status_raw).publish_state(m.flags);
+            id(mid1).publish_state(m.flags & 4);
+            id(mid2).publish_state(m.flags & 8);
+            id(mid3).publish_state(m.flags & 16);
+            id(mid4).publish_state(m.flags & 32);
+          }
+          if (m.config_changed) {
+            m.config_changed = false;
+            id(jog_time).publish_state(m.jog);
+            id(sensitivity).publish_state(m.sensitivity);
+            id(rebound).publish_state(m.rebound);
+            id(config_flags).publish_state(m.config_flags);
+          }
+  - interval: 1s
+    then:
+      - lambda: |-
+          auto &m = *id(motor);
+          id(tx_count).publish_state(m.tx);
+          id(rx_count).publish_state(m.rx);
+          id(raw_rx_count).publish_state(m.raw_rx_bytes);
+          id(errors).publish_state(m.errors);
+          id(timeouts).publish_state(m.timeouts);
+          id(age).publish_state(m.seen ? (millis()-m.last)/1000.0f : NAN);
+          id(latency).publish_state(m.seen ? m.latency : NAN);
+          if (!m.online()) {
+            id(actual).publish_state(NAN);
+            id(voltage).publish_state(NAN);
+            id(current_raw).publish_state(NAN);
+            id(speed_raw).publish_state(NAN);
+          }
+cover:
+  - platform: template
+    name: Roman Blind
+    id: blind
+    device_class: shade
+    has_position: true
+    optimistic: false
+    assumed_state: false
+    open_action:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 0xDD);
+    close_action:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 0xEE);
+    stop_action:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 0xCC);
+    position_action:
+      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), pos, ${invert_position});
+binary_sensor:
+  - platform: template
+    id: link_ok
+    name: Motor Communication
+  - platform: template
+    id: running
+    name: Motor Running
+  - platform: template
+    id: limits
+    name: Limits Configured
+  - platform: template
+    id: mid1
+    name: Middle Limit 1 Configured
+  - platform: template
+    id: mid2
+    name: Middle Limit 2 Configured
+  - platform: template
+    id: mid3
+    name: Middle Limit 3 Configured
+  - platform: template
+    id: mid4
+    name: Middle Limit 4 Configured
+sensor:
+  - platform: template
+    id: actual
+    name: Actual Position
+    update_interval: never
+    unit_of_measurement: "%"
+  - platform: template
+    id: voltage
+    name: Motor Voltage
+    update_interval: never
+    unit_of_measurement: "V"
+  - platform: template
+    id: current_raw
+    name: Motor Current Raw
+    update_interval: never
+  - platform: template
+    id: speed_raw
+    name: Motor Speed Raw
+    update_interval: never
+  - platform: template
+    id: motor_id
+    name: Motor ID
+    update_interval: never
+  - platform: template
+    id: channel_mask
+    name: Motor Channel Mask
+    update_interval: never
+  - platform: template
+    id: status_raw
+    name: Motor Status Raw
+    update_interval: never
+  - platform: template
+    id: jog_time
+    name: Jog Time Level
+    update_interval: never
+  - platform: template
+    id: sensitivity
+    name: Obstacle Sensitivity Raw
+    update_interval: never
+  - platform: template
+    id: rebound
+    name: Obstacle Rebound Raw
+    update_interval: never
+  - platform: template
+    id: config_flags
+    name: Configuration Flags Raw
+    update_interval: never
+  - platform: template
+    id: tx_count
+    name: RS485 TX Frames
+    update_interval: never
+  - platform: template
+    id: rx_count
+    name: RS485 RX Frames
+    update_interval: never
+  - platform: template
+    id: raw_rx_count
+    name: RS485 Raw RX Bytes
+    update_interval: never
+  - platform: template
+    id: errors
+    name: RS485 Checksum Errors
+    update_interval: never
+  - platform: template
+    id: timeouts
+    name: RS485 Timeouts
+    update_interval: never
+  - platform: template
+    id: age
+    name: RS485 Last Response Age
+    update_interval: never
+    unit_of_measurement: "s"
+  - platform: template
+    id: latency
+    name: RS485 Response Time
+    update_interval: never
+    unit_of_measurement: "ms"
+  - platform: wifi_signal
+    name: WiFi Signal
+  - platform: uptime
+    name: ESP Uptime
+button:
+  - platform: template
+    name: Motor Up
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 221);
+  - platform: template
+    name: Motor Down
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 238);
+  - platform: template
+    name: Motor Stop
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 204);
+  - platform: template
+    name: Motor Jog Up
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 13);
+  - platform: template
+    name: Motor Jog Down
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 14);
+  - platform: template
+    name: Motor Middle Position 1
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 1);
+  - platform: template
+    name: Motor Middle Position 2
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 2);
+  - platform: template
+    name: Motor Middle Position 3
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 3);
+  - platform: template
+    name: Motor Middle Position 4
+    on_press:
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 4);
