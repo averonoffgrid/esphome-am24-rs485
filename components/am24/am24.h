@@ -2,10 +2,12 @@
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/components/uart/uart.h"
+#include "esphome/components/output/binary_output.h"
 #include <cstdint>
 #include <cmath>
 class AM24 : public esphome::Component {
  public:
+  esphome::output::BinaryOutput *de=nullptr;
   uint32_t raw_rx_bytes=0;
   uint8_t address=0, flags=0, voltage=0, current=0, speed=0, jog=0, sensitivity=0, rebound=0, config_flags=0;
   uint16_t channel=0;
@@ -16,8 +18,12 @@ class AM24 : public esphome::Component {
   void send(esphome::uart::UARTComponent &u,uint8_t a,uint16_t c,uint8_t t,uint8_t v) {
     uint8_t f[]={0x9a,a,uint8_t(c),uint8_t(c>>8),t,v,0};
     for(int i=1;i<6;i++) f[6]^=f[i];
+    if (!de) return;
+    de->turn_on();
+    esphome::delayMicroseconds(20);
     u.write_array(f,7);
     u.flush();
+    de->turn_off();
     ++tx;
   }
   void command(esphome::uart::UARTComponent &u,uint8_t t,uint8_t v) {
