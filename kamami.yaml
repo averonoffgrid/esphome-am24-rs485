@@ -1,4 +1,4 @@
-# Diagnostic F: UART TX only, RMT RX, AM24 broadcast inquiry.
+# Diagnostic G: Arduino framework, otherwise identical to diagnostic F.
 # Previous UART configuration preserved in kamami-d.yaml.
 substitutions:
   tx_pin: GPIO21
@@ -11,11 +11,11 @@ esphome:
     priority: -100
     then:
       - output.turn_off: rs485_de
-      - logger.log: "AM24 diagnostic F: UART TX, RMT RX"
+      - logger.log: "AM24 diagnostic G: Arduino, UART TX, RMT RX"
 esp32:
   board: esp32-c3-devkitm-1
   framework:
-    type: esp-idf
+    type: arduino
 logger:
   baud_rate: 0
   level: DEBUG
