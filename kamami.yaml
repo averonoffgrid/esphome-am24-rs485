@@ -12,6 +12,7 @@ esp32:
     type: esp-idf
 logger:
   baud_rate: 0
+  level: DEBUG
 api:
 ota:
   - platform: esphome
@@ -25,6 +26,13 @@ uart:
   baud_rate: 2400
   rx_buffer_size: 256
   flow_control_pin: GPIO10
+  debug:
+    direction: BOTH
+    dummy_receiver: false
+    after:
+      timeout: 50ms
+    sequence:
+      - lambda: UARTDebug::log_hex(direction, bytes, ' ');
 external_components:
   - source:
       type: git
