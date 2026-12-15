@@ -6,6 +6,10 @@ substitutions:
 esphome:
   name: am24-roman-blind
   friendly_name: AM24 Roman Blind
+  on_boot:
+    priority: -100
+    then:
+      - logger.log: "AM24 diagnostic A: automatic DE/RE, RX pull-up, raw RX counter"
 esp32:
   board: esp32-c3-devkitm-1
   framework:
@@ -22,10 +26,14 @@ wifi:
 uart:
   id: motor_uart
   tx_pin: ${tx_pin}
-  rx_pin: ${rx_pin}
+  rx_pin:
+    number: ${rx_pin}
+    mode:
+      input: true
+      pullup: true
   baud_rate: 2400
   rx_buffer_size: 256
-  # GPIO10 direction is controlled by AM24 component.
+  flow_control_pin: GPIO10
   debug:
     direction: BOTH
     dummy_receiver: false
