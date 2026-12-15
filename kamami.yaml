@@ -9,7 +9,8 @@ esphome:
   on_boot:
     priority: -100
     then:
-      - logger.log: "AM24 diagnostic C: manual DE/RE, inverted UART RX"
+      - output.turn_off: rs485_de
+      - logger.log: "AM24 diagnostic D: passive RX by default"
 esp32:
   board: esp32-c3-devkitm-1
   framework:
@@ -28,7 +29,6 @@ uart:
   tx_pin: ${tx_pin}
   rx_pin:
     number: ${rx_pin}
-    inverted: true
     mode:
       input: true
       pullup: true
@@ -54,11 +54,28 @@ output:
     pin: GPIO10
 am24:
   id: motor
+switch:
+  - platform: template
+    name: RS485 Polling
+    id: rs485_polling
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    turn_off_action:
+      - output.turn_off: rs485_de
 interval:
   - interval: 20ms
     then:
       - lambda: |-
           id(motor).de = id(rs485_de);
+          if (!id(rs485_polling).state) {
+            id(rs485_de).turn_off();
+            uint8_t b;
+            while (id(motor_uart).available() && id(motor_uart).read_byte(&b)) {
+              ++id(motor).raw_rx_bytes;
+            }
+            if (!id(link_ok).has_state() || id(link_ok).state) id(link_ok).publish_state(false);
+            return;
+          }
           id(motor).tick(*id(motor_uart), ${invert_position});
           auto &m = *id(motor);
           if (!id(link_ok).has_state() || id(link_ok).state != m.online()) id(link_ok).publish_state(m.online());
@@ -114,13 +131,13 @@ cover:
     optimistic: false
     assumed_state: false
     open_action:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 0xDD);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 0xDD);
     close_action:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 0xEE);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 0xEE);
     stop_action:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 0xCC);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 0xCC);
     position_action:
-      - lambda: id(motor).target(*id(motor_uart), pos, ${invert_position});
+      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), pos, ${invert_position});
 binary_sensor:
   - platform: template
     id: link_ok
@@ -228,36 +245,36 @@ button:
   - platform: template
     name: Motor Up
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 221);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 221);
   - platform: template
     name: Motor Down
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 238);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 238);
   - platform: template
     name: Motor Stop
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 204);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 204);
   - platform: template
     name: Motor Jog Up
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 13);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 13);
   - platform: template
     name: Motor Jog Down
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 14);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 14);
   - platform: template
     name: Motor Middle Position 1
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 1);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 1);
   - platform: template
     name: Motor Middle Position 2
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 2);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 2);
   - platform: template
     name: Motor Middle Position 3
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 3);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 3);
   - platform: template
     name: Motor Middle Position 4
     on_press:
-      - lambda: id(motor).command(*id(motor_uart), 0x0A, 4);
+      - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 4);
