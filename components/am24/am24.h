@@ -67,7 +67,7 @@ class AM24 : public esphome::Component {
       }
       nbuf=0;
       uint16_t c=buf[2]|(uint16_t(buf[3])<<8);
-      if(seen && (buf[1]!=address || c!=channel))continue;
+      if(addressed() && (buf[1]!=address || c!=channel))continue;
       if(buf[7]==0xcb && waiting==2) {
         jog=buf[4]; sensitivity=buf[5]; rebound=buf[6]; config_flags=buf[8];
         config_seen=true; config_changed=true; waiting=0; ++rx; continue;
@@ -83,9 +83,16 @@ class AM24 : public esphome::Component {
     now=esphome::millis();
     if(waiting && now-sent>=300){waiting=0;++timeouts;}
     if(waiting)return;
+    if(provision_address){
+      if(writes_enabled && online() && !running){
+        send(u,provision_address,provision_channel,0xaa,0xaa);
+        seen=false; config_seen=false; requested=-1;
+      }
+      provision_address=0; return;
+    }
     if(pending){
       pending=false;
-      if(online() || (pt==0x0a && pv==0xcc)) {
+      if((online() || (pt==0x0a && pv==0xcc)) && ((pt==0x0a || pt==0xdd) || (writes_enabled && !running))) {
         bool global=pt==0xd2 || pt==0xd6 || pt==0xd7 || pt==0xd8 || pt==0xd9;
         send(u,global?0:address,global?0:channel,pt,pv);
         if(global) config_requested=true;
@@ -102,4 +109,11 @@ class AM24 : public esphome::Component {
   uint8_t buf[10]{}, nbuf=0, waiting=0, pt=0,pv=0;
   uint32_t byte_time=0,sent=0,poll=0,config_poll=0;
   bool pending=false;
+  uint8_t provision_address=0;
+  uint16_t provision_channel=0;
+ public:
+  void provision(uint8_t a, uint16_t c) {
+    if (!writes_enabled || !online() || running || a<1 || a>99 || !c) return;
+    provision_address=a; provision_channel=c;
+  }
 };
