@@ -1,9 +1,12 @@
-# AM24 v1.0: KAmod RX pull-up workaround, single motor bus.
+# AM24 v1.1: KAmod RX pull-up workaround, single motor bus.
 substitutions:
   tx_pin: GPIO21
   rx_pin: GPIO20
   invert_position: "false"
 esphome:
+  project:
+    name: nocte.am24
+    version: "1.1.0"
   name: am24-roman-blind
   friendly_name: AM24 Roman Blind
   on_boot:
@@ -68,12 +71,23 @@ switch:
     restore_mode: ALWAYS_ON
     turn_off_action:
       - output.turn_off: rs485_de
+      - lambda: id(motor).suspend();
   - platform: template
     id: config_writes
     name: Enable Configuration Writes
     optimistic: true
     restore_mode: ALWAYS_OFF
     entity_category: config
+  - platform: template
+    id: position_inverted
+    name: Invert Position Mapping
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: id(motor).requested = -1;
+    on_turn_off:
+      - lambda: id(motor).requested = -1;
 interval:
   - interval: 20ms
     then:
@@ -90,15 +104,15 @@ interval:
           }
           id(motor).writes_enabled = id(config_writes).state;
           if (!id(rx_pullup_ok).state) return;
-          id(motor).tick(*id(motor_uart), ${invert_position});
+          id(motor).tick(*id(motor_uart), id(position_inverted).state);
           auto &m = *id(motor);
           if (!id(link_ok).has_state() || id(link_ok).state != m.online()) id(link_ok).publish_state(m.online());
           if (m.changed) {
             m.changed = false;
-            id(blind).position = m.position / 100.0f;
+            if (m.flags & 2) id(blind).position = m.position / 100.0f;
             id(blind).current_operation = !m.running ? cover::COVER_OPERATION_IDLE : m.direction > 0 ? cover::COVER_OPERATION_OPENING : m.direction < 0 ? cover::COVER_OPERATION_CLOSING : cover::COVER_OPERATION_IDLE;
-            id(blind).publish_state();
-            id(actual).publish_state(m.position);
+            if (m.flags & 2) id(blind).publish_state();
+            id(actual).publish_state((m.flags & 2) ? float(m.position) : NAN);
             id(running).publish_state(m.running);
             id(limits).publish_state(m.flags & 2);
             id(voltage).publish_state(m.voltage);
@@ -118,8 +132,8 @@ interval:
             id(sensitivity).publish_state(m.sensitivity);
             id(rebound).publish_state(m.rebound);
             id(config_flags).publish_state(m.config_flags);
-            id(set_jog).publish_state(m.jog);
-            if (m.sensitivity >= 1 && m.sensitivity <= 3) id(set_sensitivity).publish_state(m.sensitivity);
+            if (m.jog >= 1 && m.jog <= 10) id(set_jog).publish_state(m.jog);
+            if (m.sensitivity >= 1 && m.sensitivity <= 10) id(set_sensitivity).publish_state(m.sensitivity);
             id(set_rebound).publish_state(m.rebound);
           }
   - interval: 1s
@@ -134,7 +148,12 @@ interval:
           id(timeouts).publish_state(m.timeouts);
           id(age).publish_state(m.seen ? (millis()-m.last)/1000.0f : NAN);
           id(latency).publish_state(m.seen ? m.latency : NAN);
-          if (!m.online()) {
+          id(command_result).publish_state(m.result);
+          id(status_frames).publish_state(m.status_rx);
+          id(config_frames).publish_state(m.config_rx);
+          id(command_frames).publish_state(m.commands);
+          id(flush_errors).publish_state(m.flush_errors);
+          if (!m.online() || !id(rs485_polling).state) {
             id(actual).publish_state(NAN);
             id(voltage).publish_state(NAN);
             id(current_raw).publish_state(NAN);
@@ -149,13 +168,13 @@ cover:
     optimistic: false
     assumed_state: false
     open_action:
-      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), 1.0f, ${invert_position});
+      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), 1.0f, id(position_inverted).state);
     close_action:
-      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), 0.0f, ${invert_position});
+      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), 0.0f, id(position_inverted).state);
     stop_action:
       - lambda: if (id(rs485_polling).state) id(motor).command(*id(motor_uart), 0x0A, 0xCC);
     position_action:
-      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), pos, ${invert_position});
+      - lambda: if (id(rs485_polling).state) id(motor).target(*id(motor_uart), pos, id(position_inverted).state);
 binary_sensor:
   - platform: template
     id: rx_pullup_ok
@@ -185,7 +204,37 @@ binary_sensor:
   - platform: template
     id: mid4
     name: Middle Limit 4 Configured
+text_sensor:
+  - platform: template
+    id: command_result
+    name: Motor Command Result
+    entity_category: diagnostic
+    update_interval: never
 sensor:
+  - platform: template
+    id: status_frames
+    name: RS485 Status Responses
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: config_frames
+    name: RS485 Configuration Responses
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: command_frames
+    name: RS485 Commands Sent
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: flush_errors
+    name: RS485 TX Flush Errors
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: never
   - platform: template
     id: target_position
     name: Target Position
@@ -340,6 +389,7 @@ number:
     optimistic: true
   - platform: template
     id: set_speed
+    disabled_by_default: true
     name: Set Motor RPM
     entity_category: config
     min_value: 10
@@ -365,7 +415,7 @@ number:
     name: Set Obstacle Sensitivity
     entity_category: config
     min_value: 1
-    max_value: 3
+    max_value: 10
     step: 1
     optimistic: false
     set_action:
@@ -384,6 +434,7 @@ number:
           if (id(rs485_polling).state && id(config_writes).state) id(motor).command(*id(motor_uart), 216, uint8_t(x));
   - platform: template
     id: set_dry
+    disabled_by_default: true
     name: Set Dry Contact Mode
     entity_category: config
     min_value: 0
