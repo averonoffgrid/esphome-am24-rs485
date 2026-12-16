@@ -5,10 +5,17 @@
 #include "esphome/components/output/binary_output.h"
 #include <cstdint>
 #include <cmath>
+#include <driver/gpio.h>
+#include <string>
 class AM24 : public esphome::Component {
  public:
   esphome::output::BinaryOutput *de=nullptr;
   uint32_t raw_rx_bytes=0;
+  int requested=-1;
+  bool config_seen=false, config_requested=true;
+  bool writes_enabled=false;
+  bool addressed() const { return seen && address>=1 && address<=99 && channel!=0; }
+  bool disable_pullup() { return gpio_pullup_dis(GPIO_NUM_20)==ESP_OK; }
   uint8_t address=0, flags=0, voltage=0, current=0, speed=0, jog=0, sensitivity=0, rebound=0, config_flags=0;
   uint16_t channel=0;
   int position=0, direction=0;
@@ -22,20 +29,24 @@ class AM24 : public esphome::Component {
     de->turn_on();
     esphome::delayMicroseconds(20);
     u.write_array(f,7);
-    u.flush();
+    auto result=u.flush();
+    if(result!=esphome::uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS) ++errors;
     de->turn_off();
     ++tx;
   }
   void command(esphome::uart::UARTComponent &u,uint8_t t,uint8_t v) {
-    if (!seen || (!online() && !(t==0x0a && v==0xcc))) return;
-    if(t==0x0a && v!=0xcc && !(flags&2)) return;
+    if (!addressed() || (!online() && !(t==0x0a && v==0xcc))) return;
+    if(t!=0x0a && t!=0xdd && !writes_enabled) return;
+    if(t==0x0a && v!=0xcc && v!=0x0d && v!=0x0e && v!=0xaa && v!=0xa6 && !(flags&2)) return;
+    if(t==0x0a && (v==0xaa || v==0xa6) && !writes_enabled) return;
+    if(t==0x0a && v==0xcc) requested=-1;
     // Defer commands until the current inquiry finishes.
     pending=true; pt=t; pv=v;
   }
   void target(esphome::uart::UARTComponent &u,float p,bool invert) {
-    if(!online() || !(flags&2) || !std::isfinite(p)) return;
+    if(!addressed() || !online() || !(flags&2) || !std::isfinite(p)) return;
     int n=std::lround(p*100); if(n<0)n=0; if(n>100)n=100;
-    command(u,0xdd,invert?100-n:n);
+    requested=n; command(u,0xdd,invert?100-n:n);
   }
   void tick(esphome::uart::UARTComponent &u,bool invert) {
     uint32_t now=esphome::millis();
@@ -59,7 +70,7 @@ class AM24 : public esphome::Component {
       if(seen && (buf[1]!=address || c!=channel))continue;
       if(buf[7]==0xcb && waiting==2) {
         jog=buf[4]; sensitivity=buf[5]; rebound=buf[6]; config_flags=buf[8];
-        config_changed=true; waiting=0; ++rx; continue;
+        config_seen=true; config_changed=true; waiting=0; ++rx; continue;
       }
       if(waiting!=1 || buf[7]>100)continue;
       int p=invert?100-buf[7]:buf[7];
@@ -74,13 +85,17 @@ class AM24 : public esphome::Component {
     if(waiting)return;
     if(pending){
       pending=false;
-      if(online() || (pt==0x0a && pv==0xcc))send(u,address,channel,pt,pv);
+      if(online() || (pt==0x0a && pv==0xcc)) {
+        bool global=pt==0xd2 || pt==0xd6 || pt==0xd7 || pt==0xd8 || pt==0xd9;
+        send(u,global?0:address,global?0:channel,pt,pv);
+        if(global) config_requested=true;
+      }
       return;
     }
     if(now-poll>=1000){
-      poll=now; send(u,seen?address:0,seen?channel:0,0xcc,seen?0:0xcc); sent=esphome::millis(); waiting=1;
-    } else if(online() && now-poll>400 && now-config_poll>=60000){
-      config_poll=now; send(u,0,0,0xcb,0xcb); sent=esphome::millis(); waiting=2;
+      poll=now; send(u,addressed()?address:0,addressed()?channel:0,0xcc,addressed()?0:0xcc); sent=esphome::millis(); waiting=1;
+    } else if(online() && now-poll>400 && (config_requested || now-config_poll>=60000)){
+      config_requested=false; config_poll=now; send(u,0,0,0xcb,0xcb); sent=esphome::millis(); waiting=2;
     }
   }
  private:
