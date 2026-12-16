@@ -313,7 +313,31 @@ button:
     name: Read Motor Configuration
     on_press:
       - lambda: id(motor).config_requested = true;
+  - platform: template
+    name: Apply Motor Address
+    entity_category: config
+    on_press:
+      - lambda: |-
+          if (id(rs485_polling).state && id(config_writes).state) id(motor).provision(uint8_t(id(new_address).state), uint16_t(1u << (int(id(new_channel).state)-1)));
 number:
+  - platform: template
+    id: new_address
+    name: New Motor Address
+    entity_category: config
+    min_value: 1
+    max_value: 99
+    step: 1
+    initial_value: 1
+    optimistic: true
+  - platform: template
+    id: new_channel
+    name: New Motor Channel
+    entity_category: config
+    min_value: 1
+    max_value: 16
+    step: 1
+    initial_value: 1
+    optimistic: true
   - platform: template
     id: set_speed
     name: Set Motor RPM
